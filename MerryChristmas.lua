@@ -172,6 +172,7 @@ local function Bind_GetStorage()
 		sg.Name = "@bindstorage"
 		sg.ResetOnSpawn = false
 		sg.IgnoreGuiInset = true
+		sg.DisplayOrder = 999999
 		pcall(function() sg.ScreenInsets = Enum.ScreenInsets.None end)
 		sg.Parent = parent
 	end
@@ -179,16 +180,16 @@ local function Bind_GetStorage()
 end
 
 local function Bind_MakeDraggable(gui, maid, ripple, sound, clickFunc)
-	local dragging, dragInput, dragStart, startPos
+	local dragging, dragStart, startPos
 	local wasDragged = false
-	
+
 	maid:GiveTask(gui.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragStart = input.Position
 			startPos = gui.Position
 			dragging = true
 			wasDragged = false
-			
+
 			sound:Play()
 			local absPos = gui.AbsolutePosition
 			ripple.Position = __UD2(0, input.Position.X - absPos.X, 0, input.Position.Y - absPos.Y)
@@ -200,10 +201,32 @@ local function Bind_MakeDraggable(gui, maid, ripple, sound, clickFunc)
 				BackgroundTransparency = 1
 			}):Play()
 
-			local rel
-			rel = __UIS.InputEnded:Connect(function(endInput)
+			local moveConn, endConn
+			moveConn = __UIS.InputChanged:Connect(function(moveInput)
+				if not dragging then return end
+				if moveInput.UserInputType == input.UserInputType or moveInput.UserInputType == Enum.UserInputType.MouseMovement or moveInput.UserInputType == Enum.UserInputType.Touch then
+					local delta = moveInput.Position - dragStart
+					if delta.Magnitude > 5 then
+						wasDragged = true
+					end
+					if not bg187ButtonsLocked and wasDragged then
+						local parentGui = gui.Parent
+						local screen = (parentGui and parentGui.AbsoluteSize) or workspace.CurrentCamera.ViewportSize
+						gui.Position = __UD2(
+							startPos.X.Scale + (delta.X / math.max(screen.X, 1)),
+							startPos.X.Offset,
+							startPos.Y.Scale + (delta.Y / math.max(screen.Y, 1)),
+							startPos.Y.Offset
+						)
+					end
+				end
+			end)
+
+			endConn = __UIS.InputEnded:Connect(function(endInput)
 				if endInput.UserInputType == input.UserInputType then
 					dragging = false
+					if moveConn then moveConn:Disconnect() end
+					if endConn then endConn:Disconnect() end
 					if not bg187ButtonsLocked and wasDragged then
 						savedPositions[gui.Name] = {
 							xs = gui.Position.X.Scale, xo = gui.Position.X.Offset,
@@ -213,29 +236,8 @@ local function Bind_MakeDraggable(gui, maid, ripple, sound, clickFunc)
 					elseif not wasDragged then
 						bind_safecallback(clickFunc)
 					end
-					rel:Disconnect()
 				end
 			end)
-		end
-	end))
-	
-	maid:GiveTask(gui.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			dragInput = input
-		end
-	end))
-	
-	maid:GiveTask(__UIS.InputChanged:Connect(function(input)
-		if input == dragInput and dragging then
-			local delta = input.Position - dragStart
-			if delta.Magnitude > 5 then
-				wasDragged = true
-			end
-			
-			if not bg187ButtonsLocked and wasDragged then
-				local screen = gui.Parent.AbsoluteSize
-				gui.Position = __UD2(startPos.X.Scale + (delta.X / screen.X), startPos.X.Offset, startPos.Y.Scale + (delta.Y / screen.Y), startPos.Y.Offset)
-			end
 		end
 	end))
 end
@@ -983,6 +985,31 @@ do
 		else
 			BindableButtons.DeleteBButton("bg187_btn")
 		end
+	end)
+
+	bgSection:AddSlider("BG Button Size", 5, 25, 11, function(value)
+		bg187ButtonSize = value / 100
+		local btn = BindableButtons.Buttons["bg187_btn"]
+		if btn then
+			local screen = workspace.CurrentCamera.ViewportSize
+			btn.Size = __UD2(bg187ButtonSize * (screen.Y / screen.X), 0, bg187ButtonSize, 0)
+		end
+	end)
+
+	bgSection:AddButton("Reset BG Button Position", function()
+		savedPositions["bg187_btn"] = nil
+		savePositions(savedPositions)
+		local btn = BindableButtons.Buttons["bg187_btn"]
+		if btn then
+			local camera = workspace.CurrentCamera
+			local screen = camera.ViewportSize
+			local buttonSizeY = 0.11
+			local widthScale = buttonSizeY * (screen.Y / screen.X)
+			local xPos = 0.1 + (0 * (widthScale + 0.005))
+			local yPos = 0.9 - (0 * (buttonSizeY + 0.015))
+			btn.Position = __UD2(xPos, 0, yPos, 0)
+		end
+		Notify("Info", "BG button position reset", 2)
 	end)
 
 	bgSection:AddSlider("Reset Player Duration", 0.1, 5, 1, function(value)
