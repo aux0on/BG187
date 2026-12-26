@@ -234,7 +234,7 @@ local function Bind_MakeDraggable(gui, maid, ripple, sound, clickFunc)
 			
 			if not bg187ButtonsLocked and wasDragged then
 				local screen = gui.Parent.AbsoluteSize
-				gui.Position = __UD2(startPos.X.Scale + (delta.X / screen.X), 0, startPos.Y.Scale + (delta.Y / screen.Y), 0)
+				gui.Position = __UD2(startPos.X.Scale + (delta.X / screen.X), startPos.X.Offset, startPos.Y.Scale + (delta.Y / screen.Y), startPos.Y.Offset)
 			end
 		end
 	end))
@@ -263,7 +263,7 @@ function BindableButtons.AddBButton(id, text, clickFunc)
 	ImageButton.Name = id
 	ImageButton.Size = __UD2(widthScale, 0, buttonSizeY, 0)
 	if sp then
-		ImageButton.Position = __UD2(sp.xs, sp.xo, sp.ys, sp.yo)
+		ImageButton.Position = __UD2(sp.xs, sp.xo or 0, sp.ys, sp.yo or 0)
 	else
 		ImageButton.Position = __UD2(xPos, 0, yPos, 0)
 	end
@@ -273,6 +273,7 @@ function BindableButtons.AddBButton(id, text, clickFunc)
 	ImageButton.BorderSizePixel = 0
 	ImageButton.ClipsDescendants = false
 	ImageButton.AutoButtonColor = false
+	ImageButton.Active = true
 	ImageButton.Parent = Bind_GetStorage()
 	buttonMaid:GiveTask(ImageButton)
 
@@ -542,6 +543,25 @@ do
 		return false
 	end
 
+	local function isLocalPlayerRole(roleName)
+		local roleData = getCachedRoleData()
+		if roleData then
+			for playerName, data in pairs(roleData) do
+				if playerName == LocalPlayer.Name and data.Role == roleName then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function localIsMurderer()
+		if isLocalPlayerRole("Murderer") then
+			return true
+		end
+		return hasKnife(LocalPlayer)
+	end
+
 	local function isLocalPlayerAliveInRound()
 		local char = LocalPlayer.Character
 		if not char or not char.Parent then return false end
@@ -665,18 +685,6 @@ do
 		return nil
 	end
 
-	local function isLocalPlayerRole(roleName)
-		local roleData = getCachedRoleData()
-		if roleData then
-			for playerName, data in pairs(roleData) do
-				if playerName == LocalPlayer.Name and data.Role == roleName then
-					return true
-				end
-			end
-		end
-		return false
-	end
-
 	local function resetPlayer(TargetPlayer, onComplete)
 		if not TargetPlayer then return false end
 		if tick() - lastResetAttempt < RESET_COORDINATE_COOLDOWN then return false end
@@ -737,9 +745,9 @@ do
 
 			if tRoot and tRoot.Parent and Character and Character.Parent and RootPart and RootPart.Parent then
 				RootPart.CFrame = tRoot.CFrame
-				RootPart.AssemblyLinearVelocity = Vector3.new(0, -6e9, 0)
+				RootPart.AssemblyLinearVelocity = Vector3.zero
 				RootPart.AssemblyAngularVelocity = Vector3.zero
-				RootPart.Velocity = Vector3.new(0, -6e9, 0)
+				RootPart.Velocity = Vector3.zero
 				RootPart.RotVelocity = Vector3.zero
 
 				for i = 1, 6 do
@@ -796,7 +804,7 @@ do
 		winMaid:GiveTask(LocalPlayer.CharacterAdded:Connect(cleanupWindow))
 
 		winMaid:GiveTask(Workspace.DescendantAdded:Connect(function(desc)
-			if tick() >= expiresAt or (isActiveCheck and not isActiveCheck()) or LocalPlayer.Character ~= lifeChar then
+			if tick() >= expiresAt or (isActiveCheck and not isActiveCheck()) or not localIsMurderer() or LocalPlayer.Character ~= lifeChar then
 				cleanupWindow()
 				return
 			end
@@ -816,7 +824,7 @@ do
 		end))
 
 		winMaid:GiveTask(RunService.Heartbeat:Connect(function()
-			if tick() >= expiresAt or (isActiveCheck and not isActiveCheck()) or LocalPlayer.Character ~= lifeChar or localHasGun() then
+			if tick() >= expiresAt or (isActiveCheck and not isActiveCheck()) or not localIsMurderer() or LocalPlayer.Character ~= lifeChar or localHasGun() then
 				cleanupWindow()
 				return
 			end
@@ -837,18 +845,27 @@ do
 		end))
 	end
 
-	local function executeBreakGunSheriffAndGrab(maidSlot, expiresAt, isActiveCheck)
+	local function executeBreakGunSheriffAndGrab(maidSlot, expiresAt, isActiveCheck, notifyIfNotMurderer)
 		if isActiveCheck and not isActiveCheck() then return end
-		runGunGrabWindow(maidSlot, expiresAt, isActiveCheck)
+		if not localIsMurderer() then
+			if notifyIfNotMurderer then
+				Notify("Break Gun", "You are not the murderer", 3)
+			end
+			return
+		end
 		local sheriff = findSheriffWithFallback()
 		if sheriff and not isWhitelisted(sheriff) then
 			task.spawn(function()
 				if isActiveCheck and not isActiveCheck() then return end
-				resetPlayer(sheriff, function()
-					if tick() < expiresAt and not localHasGun() and (not isActiveCheck or isActiveCheck()) then
+				if not localIsMurderer() then return end
+				local didFling = resetPlayer(sheriff, function()
+					if tick() < expiresAt and not localHasGun() and localIsMurderer() and (not isActiveCheck or isActiveCheck()) then
 						runGunGrabWindow(maidSlot, expiresAt, isActiveCheck)
 					end
 				end)
+				if didFling and tick() < expiresAt and not localHasGun() and localIsMurderer() and (not isActiveCheck or isActiveCheck()) then
+					runGunGrabWindow(maidSlot, expiresAt, isActiveCheck)
+				end
 			end)
 		end
 	end
@@ -880,13 +897,6 @@ do
 			local handledCurrentMurdererStint = false
 			local wasMurderer = false
 			local accum = 0
-
-			local function localIsMurderer()
-				if isLocalPlayerRole("Murderer") then
-					return true
-				end
-				return hasKnife(LocalPlayer)
-			end
 
 			m:GiveTask(LocalPlayer.CharacterAdded:Connect(function()
 				handledCurrentMurdererStint = false
@@ -920,7 +930,7 @@ do
 					local deadline = tick() + 18
 					executeBreakGunSheriffAndGrab("autoBreakGunGrab", deadline, function()
 						return autoBreakGunEnabled
-					end)
+					end, false)
 				end
 			end))
 		end
@@ -944,13 +954,17 @@ do
 
 			BindableButtons.AddBButton("bg187_btn", "BG", function()
 				if not bgButtonEnabled then return end
+				if not localIsMurderer() then
+					Notify("Break Gun", "You are not the murderer", 3)
+					return
+				end
 				local now = tick()
 				if now >= activeDeadline then
 					activeDeadline = now + 18
 				end
 				executeBreakGunSheriffAndGrab("bgButtonGrab", activeDeadline, function()
 					return bgButtonEnabled
-				end)
+				end, true)
 			end)
 
 			local btn = BindableButtons.Buttons["bg187_btn"]
